@@ -2,6 +2,8 @@
 
 Who finishes on the podium on Sunday, and who takes the title? A gradient boosting classifier trained on 25 seasons of MotoGP premier-class results (2002–2026), using only what is known before the lights go out: qualifying, the Saturday sprint, recent form and how fast each manufacturer's bike has been lately. On top of it sits a **championship simulator** that plays out the rest of a season 20,000 times to estimate each rider's title odds ([jump to it](#championship-predictor)).
 
+**Interactive dashboard:** [`docs/index.html`](docs/index.html). Browse any race from 2009 to 2026 with the model's podium call next to the real result, replay the 2025 and 2026 title fights round by round, and see how each season scored. [How to open it](#dashboard).
+
 ![Season-by-season validation](reports/season_validation.png)
 
 ## Results
@@ -103,7 +105,20 @@ cd src
 ../.venv/bin/python features.py
 ../.venv/bin/python train.py      # walk-forward validation, charts, final model -> models/
 ../.venv/bin/python champion.py   # title simulator: backtest + 2025/2026 replays (~40 s)
+../.venv/bin/python export_dashboard.py   # bundle results into docs/data.js for the dashboard
 ```
+
+## Dashboard
+
+`docs/` is a static page with no build step and no dependencies. To view it locally, serve the folder:
+
+```bash
+python3 -m http.server 8000 --directory docs
+```
+
+Then open http://localhost:8000. Opening `index.html` directly from Finder works in most browsers too.
+
+To publish it, turn on **GitHub Pages** for this repo (Settings → Pages → Deploy from a branch → `main` / `docs`). It will be live at `https://sgtandi.github.io/motogp2027/`.
 
 ## Files
 
@@ -113,6 +128,8 @@ src/features.py    build pre-race features per rider per race
 src/train.py       walk-forward validation, baselines, charts, final model
 src/tune.py        hyperparameter search on early seasons only
 src/champion.py    Monte Carlo championship simulator + backtest
+src/export_dashboard.py  bundle results into docs/data.js
+docs/              interactive dashboard (static HTML, GitHub Pages ready)
 reports/           metrics per season, out-of-sample predictions, charts
 models/            final model trained on 2005–2026
 ```

@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MotoGP Podium Predictor</title>
+<meta name="description" content="A gradient boosting model that predicts MotoGP podiums and championship odds, validated on 332 races it never saw in training.">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f4f1;
+  --surface: #ffffff;
+  --surface-2: #f0f0ec;
+  --border: #e3e3de;
+  --text: #191919;
+  --text-2: #5f5f5b;
+  --text-3: #8a8a85;
+  --grid: #ececE8;
+  --model: #d8282b;
+  --model-soft: #fbe3e3;
+  --base-1: #6b6b66;
+  --base-2: #a9a9a3;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --good: #0f7b2c; --good-soft: #def3e3;
+  --bar: #1b64be;
+  --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg: #111111; --surface: #1a1a1a; --surface-2: #232323; --border: #2e2e2e;
+    --text: #efefef; --text-2: #a8a8a8; --text-3: #7c7c7c; --grid: #2a2a2a;
+    --model: #eb6263; --model-soft: #3a1f20;
+    --base-1: #9c9c9c; --base-2: #5e5e5e;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --good: #4cc56a; --good-soft: #17301d;
+    --bar: #519ced;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111111; --surface: #1a1a1a; --surface-2: #232323; --border: #2e2e2e;
+  --text: #efefef; --text-2: #a8a8a8; --text-3: #7c7c7c; --grid: #2a2a2a;
+  --model: #eb6263; --model-soft: #3a1f20;
+  --base-1: #9c9c9c; --base-2: #5e5e5e;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+  --good: #4cc56a; --good-soft: #17301d;
+  --bar: #519ced;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 40px 16px 64px; }
+a { color: inherit; }
+
+header { margin-bottom: 28px; }
+.eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--model); font-weight: 650; }
+h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.08; margin: 8px 0 12px; letter-spacing: -.02em; }
+.lede { max-width: 720px; color: var(--text-2); font-size: 17px; margin: 0; }
+.meta { margin-top: 14px; font-size: 13px; color: var(--text-3); display: flex; gap: 16px; flex-wrap: wrap; }
+
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
+.kpi .label { font-size: 13px; color: var(--text-2); }
+.kpi .value { font-size: 32px; font-weight: 680; letter-spacing: -.02em; margin: 4px 0 2px; }
+.kpi .vs { font-size: 13px; color: var(--text-3); }
+.kpi .vs b { color: var(--text-2); font-weight: 600; }
+
+section.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; margin-bottom: 20px; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+h2 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+.sub { color: var(--text-2); font-size: 14px; margin: 4px 0 0; max-width: 640px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; }
+select, .seg button {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; min-height: 36px;
+}
+select:focus-visible, .seg button:focus-visible, input:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; }
+.seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: transparent; padding: 5px 14px; min-height: 30px; cursor: pointer; color: var(--text-2); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
+
+.race-title { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; margin-bottom: 12px; }
+.race-title h3 { margin: 0; font-size: 17px; }
+.race-title .when { color: var(--text-3); font-size: 13px; }
+.verdict { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); }
+.verdict .dots { display: inline-flex; gap: 3px; }
+.verdict .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--base-2); display: block; }
+.verdict .dots i.hit { background: var(--good); }
+
+.table-wrap { overflow-x: auto; margin: 0 -4px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+th { text-align: left; font-weight: 600; font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; padding: 8px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; }
+tr.pick td { background: var(--model-soft); }
+tr.pick td:first-child { border-radius: 8px 0 0 8px; }
+tr.pick td:last-child { border-radius: 0 8px 8px 0; }
+.rider { font-weight: 600; }
+.bike { color: var(--text-2); }
+.pbar { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.pbar .track { flex: 1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.pbar .fill { height: 100%; background: var(--model); border-radius: 0 4px 4px 0; }
+.pbar .fill.blue { background: var(--bar); }
+.pbar span { width: 40px; text-align: right; font-weight: 600; }
+.pos { display: inline-block; min-width: 38px; text-align: center; padding: 2px 6px; border-radius: 6px; font-weight: 600; font-size: 13px; }
+.pos.podium { background: var(--good-soft); color: var(--good); }
+.pos.dnf { color: var(--text-3); font-weight: 500; }
+.tag { font-size: 11px; font-weight: 650; color: var(--model); letter-spacing: .03em; margin-left: 6px; }
+
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .axis text { fill: var(--text-3); font-size: 11px; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .crosshair { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend svg { flex: none; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.12);
+  min-width: 150px; opacity: 0; transition: opacity .08s; z-index: 5;
+}
+.tip .t { font-weight: 650; margin-bottom: 4px; }
+.tip .r { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.tip .r .k { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.tip .sw { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
+.hint { font-size: 12px; color: var(--text-3); margin-top: 8px; }
+
+.two { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px; }
+.two > div { min-width: 0; }
+#title-table { min-width: 420px; }
+.slider-row { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; font-size: 14px; color: var(--text-2); }
+.slider-row input { flex: 1; accent-color: var(--model); min-height: 24px; }
+.slider-row b { color: var(--text); min-width: 74px; }
+
+.imp-row { display: grid; grid-template-columns: 210px 1fr; gap: 12px; align-items: center; padding: 5px 0; font-size: 14px; }
+.imp-row .track { height: 10px; background: var(--surface-2); border-radius: 5px; overflow: hidden; }
+.imp-row .fill { height: 100%; background: var(--bar); border-radius: 0 5px 5px 0; }
+.imp-row.top .fill { background: var(--model); }
+
+.bt td.cell { text-align: right; }
+.heat { display: inline-block; min-width: 50px; padding: 2px 6px; border-radius: 6px; text-align: right; }
+.champ-miss { color: var(--text-3); font-size: 12px; }
+
+footer { color: var(--text-3); font-size: 13px; margin-top: 28px; line-height: 1.6; }
+footer p { margin: 0 0 8px; max-width: 760px; }
+
+@media (max-width: 860px) {
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+  .two { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .wrap { padding-top: 28px; }
+  section.card { padding: 16px; }
+  .kpi .value { font-size: 26px; }
+  .imp-row { grid-template-columns: 1fr; gap: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Machine learning × MotoGP</div>
+    <h1>Who finishes on the podium?</h1>
+    <p class="lede">A gradient boosting model trained on 25 seasons of MotoGP results. It predicts each rider's podium chance using only what's known before the race: qualifying, the Saturday sprint, recent form and bike pace. Every number below comes from races the model never saw in training.</p>
+    <div class="meta"><span id="meta-races"></span><span>Data: MotoGP results API, 2002–2026</span><a href="https://github.com/sgtandi/motogp2027">Code on GitHub</a></div>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section class="card" id="explorer">
+    <div class="card-head">
+      <div>
+        <h2>Race explorer</h2>
+        <p class="sub">Pick any race from 2009 to 2026. The model predicted it using only seasons before that year. Its three highest-probability riders are its podium call.</p>
+      </div>
+      <div class="controls">
+        <label class="sr" for="sel-year" hidden>Season</label>
+        <select id="sel-year" aria-label="Season"></select>
+        <select id="sel-race" aria-label="Race"></select>
+      </div>
+    </div>
+    <div class="race-title"><div><h3 id="race-name"></h3><div class="when" id="race-when"></div></div><div class="verdict" id="race-verdict"></div></div>
+    <div class="table-wrap"><table id="race-table"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Season by season</h2>
+        <p class="sub">Share of podium places called correctly. Each season is predicted by a model trained only on earlier seasons, so this is the accuracy you'd get using it for real.</p>
+      </div>
+    </div>
+    <div class="legend" id="season-legend"></div>
+    <div class="chart" id="season-chart"></div>
+    <div class="hint">Click a season to open its races in the explorer.</div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Title fight, replayed</h2>
+        <p class="sub">After every round, the rest of the season is simulated 20,000 times. A rider's title chance is the share of simulations they win.</p>
+      </div>
+      <div class="seg" id="title-seg" role="group" aria-label="Season"></div>
+    </div>
+    <div class="two">
+      <div>
+        <div class="legend" id="title-legend"></div>
+        <div class="chart" id="title-chart"></div>
+      </div>
+      <div>
+        <div class="slider-row"><label for="title-round">After round</label><input type="range" id="title-round" min="1" step="1"><b id="title-round-label"></b></div>
+        <div class="table-wrap"><table id="title-table"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Did the simulator back the real champion?</h2>
+        <p class="sub">Title chance the simulator gave the eventual champion after 25%, 50% and 75% of each season, using only earlier seasons to train.</p>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="bt" id="bt-table"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>What the model looks at</h2>
+        <p class="sub">How much accuracy (ROC AUC) drops when each feature is shuffled, measured on the last three seasons held out. Longer bar = the model leans on it more.</p>
+      </div>
+    </div>
+    <div id="importance"></div>
+  </section>
+
+  <footer>
+    <p><b>How it works.</b> Results for every premier-class race, qualifying and sprint from 2002 to 2026 are pulled from the public MotoGP results API. About 30 pre-race features are built per rider per race: grid slot, gap to pole, sprint finish, rolling form, championship position, the manufacturer's recent pace and the rider's history at the track. A gradient boosting classifier predicts the chance of a top-3 finish. The championship simulator turns those chances into finishing orders (Plackett–Luce) and replays the season with real points.</p>
+    <p><b>Validation.</b> Walk-forward by season: to score season Y, the model is trained only on seasons before Y. Baselines: the top 3 on the grid, and the top 3 in the championship.</p>
+  </footer>
+</div>
+
+<script src="data.js"></script>
+<script>
+const D = window.MOTOGP_DATA;
+const $ = (s) => document.querySelector(s);
+const pct = (v, d = 0) => v == null ? "–" : (v * 100).toFixed(d) + "%";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const titleCase = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/g, "of").replace(/ The\b/g, " the").replace(/\bDe\b/g, "de").replace(/\bDi\b/g, "di").replace(/\bDel\b/g, "del").replace(/\bVon\b/g, "von");
+
+/* ---------- KPIs ---------- */
+const S = D.summary;
+const bts = Object.fromEntries(D.backtestSummary.map((r) => [r.checkpoint, r]));
+$("#meta-races").textContent = `${S.races_scored} races tested, ${S.test_seasons}`;
+$("#kpis").innerHTML = [
+  ["Podium places called", pct(S.gbm_podium_hit_rate, 1), `vs <b>${pct(S.grid_podium_hit_rate, 1)}</b> picking the top 3 on the grid`],
+  ["Exact podium called", pct(S.gbm_exact_podium, 1), `vs <b>${pct(S.grid_exact_podium, 1)}</b> for the grid`],
+  ["Winner called", pct(S.gbm_winner_hit, 1), `vs <b>${pct(S.grid_winner_hit, 1)}</b> for pole position`],
+  ["Champion called at 25% of season", pct(bts[0.25].favourite_won), `vs <b>${pct(bts[0.25].leader_won)}</b> for the points leader`],
+].map(([l, v, vs]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="vs">${vs}</div></div>`).join("");
+
+/* ---------- Line chart (hand-rolled SVG with crosshair tooltip) ---------- */
+function lineChart(el, opt) {
+  const NS = "http://www.w3.org/2000/svg";
+  const H = opt.height || 280, m = { t: 10, r: 14, b: 26, l: 40 };
+  const tip = document.createElement("div"); tip.className = "tip";
+  function draw() {
+    const W = Math.max(el.clientWidth, 280);
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const xs = opt.xs, n = xs.length;
+    const x = (i) => m.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    const y = (v) => m.t + ih - ((v - opt.yMin) / (opt.yMax - opt.yMin)) * ih;
+    let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(opt.label)}"><g class="axis">`;
+    for (const t of opt.yTicks) s += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}"/><text x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">${opt.yFmt(t)}</text>`;
+    const step = Math.ceil(n / Math.max(2, Math.floor(iw / 56)));
+    xs.forEach((v, i) => { if (i % step === 0 || i === n - 1 && (n - 1) % step > step / 2) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${opt.xFmt(v)}</text>`; });
+    s += `</g>`;
+    for (const sr of opt.series) {
+      const pts = sr.values.map((v, i) => v == null ? null : [x(i), y(v)]);
+      let d = "", pen = false;
+      pts.forEach((p) => { if (!p) { pen = false; return; } d += (pen ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1); pen = true; });
+      s += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="${sr.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${sr.dash ? `stroke-dasharray="${sr.dash}"` : ""}/>`;
+      if (sr.dots) pts.forEach((p) => { if (p) s += `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${sr.color}" stroke="${css("--surface")}" stroke-width="2"/>`; });
+    }
+    s += `<line class="crosshair" id="ch" y1="${m.t}" y2="${m.t + ih}" visibility="hidden"/><g id="hov"></g>`;
+    s += `<rect x="${m.l - 10}" y="0" width="${iw + 20}" height="${H}" fill="transparent" style="cursor:${opt.onClick ? "pointer" : "crosshair"}"/></svg>`;
+    el.innerHTML = s; el.appendChild(tip);
+    const svg = el.querySelector("svg"), ch = svg.querySelector("#ch"), hov = svg.querySelector("#hov"), hit = svg.querySelector("rect");
+    const idxAt = (ev) => {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * (W / r.width);
+      return Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / iw) * (n - 1))));
+    };
+    const show = (ev) => {
+      const i = idxAt(ev); ch.setAttribute("x1", x(i)); ch.setAttribute("x2", x(i)); ch.setAttribute("visibility", "visible");
+      hov.innerHTML = opt.series.map((sr) => sr.values[i] == null ? "" : `<circle cx="${x(i)}" cy="${y(sr.values[i])}" r="5" fill="${sr.color}" stroke="${css("--surface")}" stroke-width="2"/>`).join("");
+      const rows = opt.series.map((sr) => ({ sr, v: sr.values[i] })).filter((r) => r.v != null).sort((a, b) => b.v - a.v);
+      tip.innerHTML = `<div class="t">${esc(opt.tipTitle(xs[i]))}</div>` + rows.map(({ sr, v }) =>
+        `<div class="r"><span class="k"><span class="sw" style="background:${sr.color}"></span>${esc(sr.name)}</span><b>${opt.tipFmt(v)}</b></div>`).join("") + (opt.tipNote ? `<div class="hint" style="margin-top:6px">${opt.tipNote}</div>` : "");
+      const r = el.getBoundingClientRect(), tw = tip.offsetWidth;
+      let left = (x(i) / W) * r.width + 14; if (left + tw > r.width) left = (x(i) / W) * r.width - tw - 14;
+      tip.style.left = Math.max(0, left) + "px"; tip.style.top = "8px"; tip.style.opacity = 1;
+    };
+    hit.addEventListener("pointermove", show);
+    hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerleave", () => { ch.setAttribute("visibility", "hidden"); hov.innerHTML = ""; tip.style.opacity = 0; });
+    if (opt.onClick) hit.addEventListener("click", (ev) => opt.onClick(xs[idxAt(ev)]));
+  }
+  draw();
+  new ResizeObserver(() => draw()).observe(el);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  return { redraw: draw };
+}
+
+function legend(el, items) {
+  el.innerHTML = items.map((it) => `<span><svg width="22" height="8"><line x1="1" y1="4" x2="21" y2="4" stroke="${it.color}" stroke-width="2.5" stroke-linecap="round" ${it.dash ? `stroke-dasharray="${it.dash}"` : ""}/></svg>${esc(it.name)}</span>`).join("");
+}
+
+/* ---------- Race explorer ---------- */
+const years = [...new Set(D.races.map((r) => r.year))];
+const selYear = $("#sel-year"), selRace = $("#sel-race");
+selYear.innerHTML = years.slice().reverse().map((y) => `<option>${y}</option>`).join("");
+function fillRaces(year, round) {
+  const rs = D.races.filter((r) => r.year === +year);
+  selRace.innerHTML = rs.map((r) => `<option value="${r.round}">R${r.round} · ${esc(titleCase(r.event))}</option>`).join("");
+  selRace.value = round ?? rs[rs.length - 1].round;
+  showRace();
+}
+function showRace() {
+  const r = D.races.find((x) => x.year === +selYear.value && x.round === +selRace.value);
+  $("#race-name").textContent = titleCase(r.event);
+  $("#race-when").textContent = `${r.circuit} · ${new Date(r.date + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · round ${r.round}`;
+  const hits = r.riders.slice(0, 3).map((x) => x[5] != null && x[5] <= 3);
+  const n = hits.filter(Boolean).length;
+  $("#race-verdict").innerHTML = `<span class="dots">${hits.map((h) => `<i class="${h ? "hit" : ""}"></i>`).join("")}</span>Podium call: ${n} of 3 right`;
+  const maxP = r.riders[0][4];
+  $("#race-table").innerHTML = `<thead><tr><th>Rider</th><th>Bike</th><th class="num">Grid</th><th class="num">Sprint</th><th>Podium chance</th><th class="num">Finish</th></tr></thead><tbody>` +
+    r.riders.map(([name, bike, grid, sprint, p, pos], i) => {
+      const fin = pos == null ? `<span class="pos dnf">DNF</span>` : `<span class="pos ${pos <= 3 ? "podium" : ""}">P${pos}</span>`;
+      return `<tr class="${i < 3 ? "pick" : ""}"><td><span class="rider">${esc(name)}</span>${i < 3 ? `<span class="tag">PICK</span>` : ""}</td><td class="bike">${esc(bike)}</td>
+        <td class="num">${grid ?? "–"}</td><td class="num">${sprint == null ? "–" : sprint}</td>
+        <td><div class="pbar"><div class="track"><div class="fill" style="width:${(p / Math.max(maxP, 0.01)) * 100}%"></div></div><span>${pct(p)}</span></div></td>
+        <td class="num">${fin}</td></tr>`;
+    }).join("") + `</tbody>`;
+}
+selYear.addEventListener("change", () => fillRaces(selYear.value));
+selRace.addEventListener("change", showRace);
+fillRaces(years[years.length - 1]);
+
+/* ---------- Season chart ---------- */
+const seasons = D.seasons; // [season, races, gbm, grid, standings, exact, winner, auc]
+const seasonSeries = () => [
+  { name: "Model", color: css("--model"), values: seasons.map((s) => s[2]), width: 2.5, dots: true },
+  { name: "Top 3 on the grid", color: css("--base-1"), values: seasons.map((s) => s[3]), dash: "6 4" },
+  { name: "Top 3 in the championship", color: css("--base-2"), values: seasons.map((s) => s[4]), dash: "2 4" },
+];
+legend($("#season-legend"), seasonSeries());
+const seasonOpt = {
+  label: "Podium places called per season", xs: seasons.map((s) => s[0]), yMin: 0.2, yMax: 0.9,
+  yTicks: [0.2, 0.4, 0.6, 0.8], yFmt: (v) => pct(v), xFmt: (v) => v, tipTitle: (v) => `${v} season`, tipFmt: (v) => pct(v),
+  get series() { return seasonSeries(); },
+  onClick: (year) => { selYear.value = year; fillRaces(year); $("#explorer").scrollIntoView({ behavior: "smooth" }); },
+};
+lineChart($("#season-chart"), seasonOpt);
+
+/* ---------- Title fight ---------- */
+const titleYears = Object.keys(D.titleRaces).map(Number).sort();
+let titleYear = titleYears[titleYears.length - 1];
+const seg = $("#title-seg");
+seg.innerHTML = titleYears.map((y) => `<button type="button" data-y="${y}">${y}</button>`).join("");
+const SLOTS = ["--s1", "--s2", "--s3", "--s4", "--s5"];
+let titleChart;
+function titleData() {
+  const T = D.titleRaces[titleYear];
+  const byRider = {};
+  for (const [rnd, rider, now, exp, p] of T.rows) (byRider[rider] ||= {})[rnd] = { now, exp, p };
+  const top = Object.entries(byRider).map(([r, v]) => [r, Math.max(...Object.values(v).map((o) => o.p))])
+    .sort((a, b) => b[1] - a[1]).slice(0, 5).map((x) => x[0]);
+  const rounds = Array.from({ length: T.rounds }, (_, i) => i + 1);
+  return { T, byRider, top, rounds };
+}
+function drawTitle() {
+  const { T, byRider, top, rounds } = titleData();
+  seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.y === titleYear));
+  const series = () => top.map((r, i) => ({ name: r, color: css(SLOTS[i]), values: rounds.map((k) => byRider[r][k]?.p ?? 0) }));
+  legend($("#title-legend"), series());
+  const opt = {
+    label: `Title odds by round, ${titleYear}`, xs: rounds, yMin: 0, yMax: 1, yTicks: [0, 0.25, 0.5, 0.75, 1],
+    yFmt: (v) => pct(v), xFmt: (v) => "R" + v, tipTitle: (v) => `After round ${v}`, tipFmt: (v) => pct(v),
+    get series() { return series(); }, onClick: (k) => { slider.value = k; drawTitleTable(); },
+  };
+  const el = $("#title-chart");
+  if (titleChart) { el.replaceWith(el.cloneNode(false)); }
+  titleChart = lineChart($("#title-chart"), opt);
+  slider.max = T.rounds; slider.value = Math.min(+slider.value || T.rounds, T.rounds);
+  if (!drawTitle.init) { slider.value = Math.ceil(T.rounds / 2); drawTitle.init = true; }
+  drawTitleTable();
+}
+const slider = $("#title-round");
+function drawTitleTable() {
+  const { T, byRider, top } = titleData();
+  const k = +slider.value;
+  $("#title-round-label").textContent = `${k} of ${T.rounds}`;
+  const rows = T.rows.filter((r) => r[0] === k).sort((a, b) => b[4] - a[4] || b[2] - a[2]).slice(0, 8);
+  const colorOf = (r) => { const i = top.indexOf(r); return i < 0 ? css("--base-2") : css(SLOTS[i]); };
+  $("#title-table").innerHTML = `<thead><tr><th>Rider</th><th class="num">Points</th><th class="num">Projected</th><th>Title chance</th></tr></thead><tbody>` +
+    rows.map(([, r, now, exp, p]) => `<tr><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:${colorOf(r)}"></span><span class="rider">${esc(r)}</span>${r === T.champion ? `<span class="tag" style="color:var(--good)">CHAMPION</span>` : ""}</td>
+      <td class="num">${Math.round(now)}</td><td class="num">${Math.round(exp)}</td>
+      <td><div class="pbar"><div class="track"><div class="fill blue" style="width:${p * 100}%"></div></div><span>${p < 0.005 && p > 0 ? "<1%" : pct(p)}</span></div></td></tr>`).join("") + `</tbody>`;
+}
+slider.addEventListener("input", drawTitleTable);
+seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; titleYear = +b.dataset.y; slider.value = Math.ceil(D.titleRaces[titleYear].rounds / 2); drawTitle(); });
+drawTitle();
+
+/* ---------- Backtest table ---------- */
+const heat = (p) => {
+  const a = 0.08 + 0.55 * (p ?? 0);
+  return `<span class="heat" style="background:color-mix(in srgb, var(--bar) ${Math.round(a * 100)}%, transparent);${p > 0.6 ? "color:#fff;font-weight:600" : ""}">${p < 0.005 ? "<1%" : pct(p)}</span>`;
+};
+$("#bt-table").innerHTML = `<thead><tr><th>Season</th><th>Champion</th><th class="num">After 25%</th><th class="num">After 50%</th><th class="num">After 75%</th><th>Model's favourite at 75%</th></tr></thead><tbody>` +
+  D.backtest.slice().reverse().map((b) => `<tr><td>${b.season}</td><td class="rider">${esc(b.champion)}</td>${b.p.map((p) => `<td class="cell">${heat(p)}</td>`).join("")}
+    <td>${b.favourite[2] === b.champion ? `<span style="color:var(--good);font-weight:600">✓ Same</span>` : `<span class="champ-miss">✗ ${esc(b.favourite[2])}</span>`}</td></tr>`).join("") + `</tbody>`;
+
+/* ---------- Feature importance ---------- */
+const maxI = D.importance[0][1];
+$("#importance").innerHTML = D.importance.map(([name, v], i) =>
+  `<div class="imp-row ${i === 0 ? "top" : ""}"><div>${esc(name)}</div><div class="track" title="AUC drop ${v.toFixed(4)}"><div class="fill" style="width:${Math.max(1, (v / maxI) * 100)}%"></div></div></div>`).join("");
+
+/* Recolor charts when the OS theme flips */
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { legend($("#season-legend"), seasonSeries()); drawTitle(); });
+</script>
+</body>
+</html>
