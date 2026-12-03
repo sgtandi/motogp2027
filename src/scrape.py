@@ -3,7 +3,7 @@
 Source: https://api.motogp.pulselive.com/motogp/v1/results (the same API motogp.com uses).
 Responses are cached in data/raw/ so re-runs don't hit the API again.
 
-Output: data/sessions.csv with one row per rider per session (race or qualifying).
+Output: data/sessions.csv with one row per rider per session (race, qualifying or sprint).
 """
 import argparse
 import hashlib

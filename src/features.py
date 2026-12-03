@@ -1,7 +1,5 @@
 """Turn raw session rows into one row per rider per race, with pre-race features only.
 
-Every feature is computed from information available before the Sunday race starts:
-qualifying (and the Saturday sprint from 2023 on), plus results from earlier races.
 Rolling stats use .shift(1) so a race never sees its own result.
 """
 from pathlib import Path
@@ -10,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-DNF_POS = 25  # finishing position assigned to non-classified riders in form averages
+DNF_POS = 25  # finishing position counted for a DNF in form averages
 
 
 def grid_positions(d):
@@ -67,7 +65,6 @@ def build():
     df["race_idx"] = df.event_id.map(dict(zip(order.event_id, range(len(order)))))
     df["round"] = df.groupby("year").race_idx.rank(method="dense").astype(int)
 
-    # Rider form: rolling over the rider's previous races.
     g = df.groupby("rider_id")
     prev = lambda col, w, f="mean": g[col].transform(lambda s: getattr(s.shift(1).rolling(w, min_periods=1), f)())
     df["form_pos_5"] = prev("pos_filled", 5)
@@ -80,7 +77,6 @@ def build():
     df["career_podiums"] = g.podium.transform(lambda s: s.shift(1).fillna(0).cumsum())
     df["last_pos"] = g.pos_filled.shift(1)
 
-    # Championship standing before this race (race + sprint points so far this season).
     df["_weekend_pts"] = df.points + df.sprint_points
     df["season_pts_before"] = (
         df.groupby(["year", "rider_id"])._weekend_pts.transform(lambda s: s.shift(1).fillna(0).cumsum())
@@ -91,7 +87,7 @@ def build():
     df["pts_gap_to_leader"] = leader - df.season_pts_before
     df["champ_rank"] = df.groupby("event_id").season_pts_before.rank(ascending=False, method="min")
 
-    # Team / constructor pace: how the manufacturer's best bike has been doing lately.
+    # Manufacturer pace is taken from its best-placed bike in each race.
     ev = df.groupby(["constructor", "race_idx"]).agg(
         c_best_pos=("pos_filled", "min"), c_podiums=("podium", "sum"),
         c_best_grid=("grid", "min"), c_qual_gap=("qual_gap_pct", "median")).reset_index()
@@ -103,17 +99,15 @@ def build():
                   on=["constructor", "race_idx"], how="left")
     df = df.rename(columns={"c_qual_gap": "constructor_qual_gap_today"})
 
-    # Teammate comparison this weekend.
     team_best_grid = df.groupby(["event_id", "team"]).grid.transform("min")
     df["beat_teammate_quali"] = (df.grid == team_best_grid).astype(int)
 
-    # Circuit history: rider's previous results at this track.
     df = df.sort_values(["date", "grid"]).reset_index(drop=True)
     gc = df.groupby(["rider_id", "circuit"])
     df["track_avg_pos"] = gc.pos_filled.transform(lambda s: s.shift(1).expanding().mean())
     df["track_podiums"] = gc.podium.transform(lambda s: s.shift(1).fillna(0).cumsum())
 
-    # Relative-to-field features: a podium is a race against 20 others, not an absolute bar.
+    # Ranks within the race, since a podium is relative to the field.
     by_race = df.groupby("event_id")
     df["form_rank"] = by_race.form_pos_5.rank(method="min")
     df["podium_form_rank"] = by_race.form_podium_15.rank(ascending=False, method="min")

@@ -1,8 +1,6 @@
 """Train a gradient boosting podium classifier and validate it season by season.
 
 Validation is walk-forward: to score season Y, train only on seasons before Y.
-That mirrors real use (you never get to train on the future) and shows whether
-the model holds up across rule changes, e.g. 990cc -> 800cc (2007) -> 1000cc (2012).
 """
 import json
 import warnings
@@ -24,7 +22,7 @@ from sklearn.preprocessing import StandardScaler
 from features import FEATURES
 
 matplotlib.use("Agg")
-warnings.filterwarnings("ignore", category=RuntimeWarning)  # spurious matmul overflow noise from macOS Accelerate
+warnings.filterwarnings("ignore", category=RuntimeWarning)  # spurious matmul overflow warnings from macOS Accelerate
 import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,8 +57,8 @@ def main():
     REPORTS.mkdir(exist_ok=True)
     df = pd.read_csv(ROOT / "data" / "features.csv", parse_dates=["date"])
     df = df[df.year >= FIRST_TRAIN_YEAR].reset_index(drop=True)
-    df["grid_score"] = -df.grid.fillna(99)          # baseline 1: qualifying order
-    df["standings_score"] = -df.champ_rank           # baseline 2: championship order
+    df["grid_score"] = -df.grid.fillna(99)
+    df["standings_score"] = -df.champ_rank
 
     preds, rows = [], []
     for year in range(FIRST_TEST_YEAR, df.year.max() + 1):
@@ -100,7 +98,6 @@ def main():
     (REPORTS / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
 
-    # Final model on every season, plus permutation importance on the last 3 seasons held out.
     last = df.year.max()
     hold = df[df.year > last - 3]
     m = gbm().fit(df[df.year <= last - 3][FEATURES], df[df.year <= last - 3].podium)

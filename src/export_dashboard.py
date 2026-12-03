@@ -1,7 +1,6 @@
 """Bundle the model outputs in reports/ into docs/data.js for the dashboard.
 
-Run after train.py and champion.py. The dashboard (docs/index.html) is a static page:
-open it in a browser, or serve docs/ with GitHub Pages.
+Run after train.py and champion.py.
 """
 import json
 from pathlib import Path
