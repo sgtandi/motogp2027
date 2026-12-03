@@ -1,6 +1,6 @@
 # MotoGP Podium Predictor
 
-Who finishes on the podium on Sunday? A gradient boosting classifier trained on 25 seasons of MotoGP premier-class results (2002–2026), using only what is known before the lights go out: qualifying, the Saturday sprint, recent form and how fast each manufacturer's bike has been lately.
+Who finishes on the podium on Sunday, and who takes the title? A gradient boosting classifier trained on 25 seasons of MotoGP premier-class results (2002–2026), using only what is known before the lights go out: qualifying, the Saturday sprint, recent form and how fast each manufacturer's bike has been lately. On top of it sits a **championship simulator** that plays out the rest of a season 20,000 times to estimate each rider's title odds ([jump to it](#championship-predictor)).
 
 ![Season-by-season validation](reports/season_validation.png)
 
@@ -39,6 +39,33 @@ Permutation importance on the last three seasons, held out: grid position, podiu
 
 Two of three called, and the pole-sitter missed the podium, which is part of why racing is fun to watch.
 
+## Championship predictor
+
+![Title odds replayed round by round](reports/title_race.png)
+
+`src/champion.py` answers a different question: given the standings after round *k*, how likely is each rider to be champion?
+
+1. **Score future races without qualifying.** A second version of the model is trained without the grid and sprint features, because those don't exist yet for future rounds. It scores every rider at every remaining track from their form, their bike's recent pace and their history at that circuit, all frozen at round *k*.
+2. **Turn scores into finishing orders.** This uses a [Plackett–Luce](https://en.wikipedia.org/wiki/Discrete_choice#Plackett%E2%80%93Luce_model) model: P1 is drawn in proportion to exp(β · score), then P2 from the riders left, and so on. In code, that's "add random Gumbel noise to the scores and sort". The parameter β controls how predictable races are. It is fitted by maximum likelihood on real finishing orders from earlier seasons and comes out around 0.25 every year, so races are fairly chaotic.
+3. **Award real points and repeat.** Every simulated race (25–20–16…) and sprint (12–9–7…, from 2023) awards points on top of each rider's real points so far. Across 20,000 simulated seasons, the share each rider wins is their title probability.
+
+**Backtest (2009–2026; each season uses a model and β fitted only on earlier seasons):**
+
+| Checkpoint | Model's favourite became champion | Points leader became champion | Avg. probability on real champion | Log loss: model | Log loss: points + equal pace |
+|---|---|---|---|---|---|
+| 25% of season | **61%** | 50% | 43% | **1.48** | 1.64 |
+| 50% of season | 72% | **78%** | 65% | **0.91** | 0.97 |
+| 75% of season | 83% | 83% | 81% | **0.29** | 0.31 |
+
+![Title backtest](reports/title_backtest.png)
+
+- **Early in the season the model adds the most.** After a quarter of the races, it picks the eventual champion 61% of the time, against 50% for "whoever leads now". By then the points table hasn't separated the riders much, and form and bike pace tell you more.
+- **On log loss it beats the baseline at every checkpoint.** The baseline keeps the real points so far but gives every rider equal pace for the rest of the season, so this is a fair test of whether rider and bike strength add anything beyond the table.
+- **The misses are memorable seasons.** In 2015 it backed Rossi over Lorenzo. In 2020 Joan Mir won without a race win until late in the season. In 2022 Bagnaia came back from 91 points down, and the model gave him under 1% at halfway.
+- **2026 replay:** Bezzecchi was the early favourite (73% after round 5). Martín led after round 15 (59%). Márquez came back from an injury absence in rounds 5–6 and was above 95% from round 18 on.
+
+Limitations: form is frozen at the cut-off rather than evolving during the simulation, so late-season surges are under-predicted. Absent regulars are assumed to return. Future injuries, crashes and team orders only appear as general randomness.
+
 ## Features
 
 All features use only information from before the race starts. Rolling windows are shifted so a race never sees its own result.
@@ -75,6 +102,7 @@ cd src
 ../.venv/bin/python scrape.py --from-year 2002 --to-year 2026   # ~5 min the first time, cached after
 ../.venv/bin/python features.py
 ../.venv/bin/python train.py      # walk-forward validation, charts, final model -> models/
+../.venv/bin/python champion.py   # title simulator: backtest + 2025/2026 replays (~40 s)
 ```
 
 ## Files
@@ -84,12 +112,13 @@ src/scrape.py      download results from the MotoGP API
 src/features.py    build pre-race features per rider per race
 src/train.py       walk-forward validation, baselines, charts, final model
 src/tune.py        hyperparameter search on early seasons only
+src/champion.py    Monte Carlo championship simulator + backtest
 reports/           metrics per season, out-of-sample predictions, charts
 models/            final model trained on 2005–2026
 ```
 
 ## Ideas for next steps
 
-- **Champion predictor:** turn the per-race probabilities into a finishing-order model and simulate the rest of a season many times (Monte Carlo) to get title odds.
+- **Let form evolve during the simulation:** update each rider's form after every simulated race, so a mid-season hot streak can carry forward.
 - **Ranking objective:** a podium is a ranking problem, so a learning-to-rank model (e.g. LightGBM's `lambdarank`) could beat independent per-rider classification.
 - **Weather and tyres:** wet races cause most upsets, and that data isn't in this API.

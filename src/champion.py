@@ -18,6 +18,7 @@ import warnings
 from pathlib import Path
 
 import matplotlib
+import matplotlib.ticker
 import numpy as np
 import pandas as pd
 from scipy.special import logit, logsumexp
@@ -52,9 +53,20 @@ def load():
 # ---------- 1. Rider state frozen at a cut-off, projected onto future tracks ----------
 
 def rider_state(df, season, cutoff_round):
-    """Each entrant's form and bike pace using only races up to and including cutoff_round."""
-    cut = df[(df.year == season) & (df["round"] == cutoff_round)]
-    hist = df[df.race_idx <= cut.race_idx.iloc[0]].sort_values("race_idx")
+    """Each entrant's form and bike pace using only races up to and including cutoff_round.
+
+    Entrants = riders on the cut-off grid, plus regulars sitting out injured (started at
+    least half the rounds so far and one of the last four), who are assumed to return.
+    One-off wildcards are left out.
+    """
+    so_far = df[(df.year == season) & (df["round"] <= cutoff_round)]
+    cut_idx = so_far.race_idx.max()
+    starts = so_far.groupby("rider_id")["round"].agg(["count", "max"])
+    regular = starts[(starts["count"] >= cutoff_round / 2) & (starts["max"] > cutoff_round - 4)].index
+    on_grid = so_far[so_far["round"] == cutoff_round].rider_id
+    entrants = set(on_grid) | set(regular)
+    cut = so_far[so_far.rider_id.isin(entrants)].sort_values("race_idx").groupby("rider_id").tail(1)
+    hist = df[df.race_idx <= cut_idx].sort_values("race_idx")
 
     bike = hist.groupby(["constructor", "race_idx"]).agg(
         best_pos=("pos_filled", "min"), podiums=("podium", "sum"), best_grid=("grid", "min")).reset_index()
@@ -113,7 +125,7 @@ def pl_loglik(df_pred, beta):
     return ll
 
 
-BETAS = np.round(np.arange(0.3, 2.01, 0.05), 2)
+BETAS = np.round(np.arange(0.05, 1.51, 0.025), 3)
 
 
 def fit_betas(preds, test_years):
@@ -207,7 +219,7 @@ def main():
     bt = pd.DataFrame(rows)
     bt.to_csv(REPORTS / "title_backtest.csv", index=False)
     eps = 1e-3
-    summary = bt.groupby("checkpoint").apply(lambda g: pd.Series({
+    summary = bt.groupby("checkpoint")[bt.columns.drop("checkpoint")].apply(lambda g: pd.Series({
         "favourite_won": (g.model_favourite == g.champion).mean(),
         "leader_won": (g.leader == g.champion).mean(),
         "avg_p_champion": g.p_champion_model.mean(),
@@ -244,6 +256,7 @@ def plot(bt, summary, replays, df):
             ax.plot(r.after_round, r.p_title * 100, "-o", ms=3, lw=2, color=c, label=rider)
         ax.set_title(f"{y}: champion {champion_of(df, y)}")
         ax.set_xlabel("After round")
+        ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
         ax.legend(frameon=False, fontsize=8, loc="upper left")
     np.atleast_1d(axes)[0].set_ylabel("Title probability (%)")
     fig.suptitle("Title odds, re-simulated after every round (model trained only on earlier seasons)")
