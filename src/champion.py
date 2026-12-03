@@ -1,18 +1,7 @@
 """Championship predictor: simulate the rest of a season thousands of times.
 
-How it works
-1. A "pre-weekend" version of the podium model scores each rider for each remaining
-   race. It uses no qualifying or sprint data, because those don't exist yet for
-   future rounds. It only uses form, bike pace and track history as of today.
-2. Scores become finishing orders through a Plackett-Luce model: the race is filled
-   from P1 down, each slot picked with probability proportional to exp(beta * score).
-   Sampling it is just "add Gumbel noise and sort". beta (how predictable races are)
-   is fitted by maximum likelihood on real finishing orders from earlier seasons.
-3. Each simulated race and sprint awards real MotoGP points. Whoever tops the table
-   at the end of a simulated season is that simulation's champion.
-
-Validation is walk-forward like train.py: title odds for season Y use a model and
-beta fitted only on seasons before Y.
+Future rounds are scored without qualifying or sprint features, which don't exist yet.
+Scores become finishing orders via Plackett-Luce, with beta fitted on earlier seasons only.
 """
 import warnings
 from pathlib import Path
@@ -50,14 +39,10 @@ def load():
     return df
 
 
-# ---------- 1. Rider state frozen at a cut-off, projected onto future tracks ----------
-
 def rider_state(df, season, cutoff_round):
     """Each entrant's form and bike pace using only races up to and including cutoff_round.
 
-    Entrants = riders on the cut-off grid, plus regulars sitting out injured (started at
-    least half the rounds so far and one of the last four), who are assumed to return.
-    One-off wildcards are left out.
+    Entrants are the cut-off grid plus injured regulars, assumed to return; wildcards are left out.
     """
     so_far = df[(df.year == season) & (df["round"] <= cutoff_round)]
     cut_idx = so_far.race_idx.max()
@@ -108,8 +93,6 @@ def future_rows(df, season, cutoff_round):
     return st, (pd.concat(out) if out else None)
 
 
-# ---------- 2. Plackett-Luce: fit beta on real finishing orders ----------
-
 def pl_loglik(df_pred, beta):
     """Log-likelihood of actual finishing orders (classified finishers, top-down)."""
     ll = 0.0
@@ -133,8 +116,6 @@ def fit_betas(preds, test_years):
     ll = {y: np.array([pl_loglik(g, b) for b in BETAS]) for y, g in preds.groupby("year")}
     return {y: BETAS[np.argmax(sum(v for yy, v in ll.items() if yy < y))] for y in test_years}
 
-
-# ---------- 3. Monte Carlo season simulation ----------
 
 def simulate(df, model, beta, season, cutoff_round, n=N_SIMS, rng=None, equal=False):
     rng = rng or np.random.default_rng(0)
@@ -173,8 +154,6 @@ def champion_of(df, season):
     return df[df.year == season].groupby("rider").weekend_pts.sum().idxmax()
 
 
-# ---------- Walk-forward driver ----------
-
 def walk_forward_models(df, first=2007, last=None):
     """For each season, a pre-weekend model trained on earlier seasons, plus its out-of-sample predictions."""
     last = last or df.year.max()
@@ -196,7 +175,6 @@ def main():
     betas = fit_betas(preds, range(2009, df.year.max() + 1))
     print("beta per season:", betas)
 
-    # Backtest: title odds after 25%, 50% and 75% of each season.
     rows = []
     for y in range(2009, df.year.max() + 1):
         n_rounds = df[df.year == y]["round"].max()
@@ -229,7 +207,6 @@ def main():
     summary.to_csv(REPORTS / "title_backtest_summary.csv")
     print(summary.round(3))
 
-    # Round-by-round replays of recent title fights.
     replays = {}
     for y in (df.year.max() - 1, df.year.max()):
         n_rounds = df[df.year == y]["round"].max()
