@@ -1,0 +1,21 @@
+{
+  "test_seasons": "2009-2026",
+  "races_scored": 332,
+  "auc_gbm": 0.9213071039262424,
+  "auc_logreg": 0.9231479093961208,
+  "auc_grid_only": 0.8974438023290678,
+  "brier_gbm": 0.07226146294083732,
+  "log_loss_gbm": 0.232399041738404,
+  "gbm_podium_hit_rate": 0.6285140562248996,
+  "gbm_exact_podium": 0.18674698795180722,
+  "gbm_winner_hit": 0.4126506024096386,
+  "logreg_podium_hit_rate": 0.6285140562248995,
+  "logreg_exact_podium": 0.20481927710843373,
+  "logreg_winner_hit": 0.40963855421686746,
+  "grid_podium_hit_rate": 0.5913654618473895,
+  "grid_exact_podium": 0.13253012048192772,
+  "grid_winner_hit": 0.4006024096385542,
+  "standings_podium_hit_rate": 0.5542168674698795,
+  "standings_exact_podium": 0.1355421686746988,
+  "standings_winner_hit": 0.3192771084337349
+}
